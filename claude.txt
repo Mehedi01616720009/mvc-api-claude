@@ -1,0 +1,1142 @@
+I want to build a MVC framework for me in PHP that serve only API. Do not make it for frontend execution like PHP do. It's characteristics will be just API service.
+
+-- my folder structure is given below
+/
+├── Application/
+│   ├── Controllers/
+│   └── Models/
+│
+├── Routes/
+│   └── Routes.php
+│
+├── System/
+│   ├── Database/
+│   │	├── DB.php
+│   │	└── DatabaseAdapter.php
+│   ├── Helper/
+│   │	└── public.php
+│   ├── Http/
+│   │	├── Request.php
+│   │	└── Response.php
+│   ├── MVC/
+│   │	├── Controller.php
+│   │	└── Model.php
+│   ├── Router/
+│   │	├── Route.php
+│   │	└── Router.php
+│   └── Startup.php
+│
+├── Uploads/
+│   ├── Docs/
+│   └── Images/
+│
+├── .htaccess
+├── index.php
+├── config.php
+
+-- index.php
+<?php
+
+// load config and startup file
+require 'config.php';
+require SYSTEM . 'Startup.php';
+
+date_default_timezone_set('Asia/Dhaka');
+
+// using
+use Http\Request;
+use Http\Response;
+use Router\Router;
+
+// create object of request and response class
+$request = new Request();
+$response = new Response();
+
+$frontendOrigin = 'http://localhost:5173';
+
+$response->setHeader("Access-Control-Allow-Origin: $frontendOrigin");
+$response->setHeader("Access-Control-Allow-Credentials: true");
+$response->setHeader("Access-Control-Allow-Methods: GET, POST, OPTIONS, PUT, DELETE");
+$response->setHeader("Access-Control-Allow-Headers: Content-Type, Authorization");
+$response->setHeader("Content-Type: application/json; charset=UTF-8");
+
+if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+    http_response_code(200);
+    exit();
+}
+
+// set request url and method
+$router = new Router($request->getUrl(), $request->getMethod());
+
+// import router file
+require 'Routes/Routes.php';
+
+// Router Run Request
+$router->run();
+
+// Response Render Content
+$response->render();
+
+-- config.php
+<?php
+
+// Http Url
+$scriptName = str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME']));
+define('HTTP_URL', '/'. substr_replace(trim($_SERVER['REQUEST_URI'], '/'), '', 0, strlen($scriptName)));
+
+// Define Path Application
+define('SCRIPT', str_replace('\\', '/', rtrim(__DIR__, '/')) . '/');
+define('SYSTEM', SCRIPT . 'System/');
+define('CONTROLLERS', SCRIPT . 'Application/Controllers/');
+define('MODELS', SCRIPT . 'Application/Models/');
+define('UPLOAD', SCRIPT . 'Upload/');
+
+// Config Database
+define('DATABASE', [
+    'Port'   => '3306',
+    'Host'   => 'localhost',
+    'Driver' => 'PDO',
+    'Name'   => 'simple-mvc',
+    'User'   => 'root',
+    'Pass'   => '',
+    'Prefix' => 'sm_'
+]);
+
+// DB_PREFIX
+define('DB_PREFIX', 'sm_');
+
+-- .htaccess
+RewriteEngine on 
+
+RewriteCond %{REQUEST_FILENAME} !-f 
+RewriteCond %{REQUEST_FILENAME} !-d 
+
+RewriteRule ^(.+)$ index.php?$1 [QSA,L]
+
+-- Routes/Routes.php
+<?php
+
+// --- sample routes
+
+$router->get('/home', 'home@index');
+
+// If you use SPACE in the url, it should convert the space to -, /home-index
+$router->get('/home index', 'home@index');
+
+$router->post('/upload', 'home@uploadImage');
+
+$router->post('/home', 'home@post');
+
+$router->get('/', function() {
+    echo 'Welcome ';
+});
+
+-- System/Database/DB.php
+<?php
+
+namespace Database\DB;
+
+/**
+ *  Global Class PDO
+ */
+final class PDO {
+
+    /**
+     * @var
+     */
+    private $pdo = null;
+
+    /**
+     * @var
+     */
+    private $statement = null;
+
+    /**
+     *  Construct, create opject of PDO class
+     */
+    public function __construct($hostname, $username, $password, $database, $port) {
+        try {
+            $this->pdo = new \PDO("mysql:host=" . $hostname . ";port=" . $port . ";dbname=" . $database, $username, $password, array(\PDO::ATTR_PERSISTENT => true));
+        } catch(\PDOException $e) {
+            trigger_error('Error: Could not make a database link ( ' . $e->getMessage() . '). Error Code : ' . $e->getCode() . ' <br />');
+            exit();
+        }
+
+        // set default setting database
+        $this->pdo->exec("SET NAMES 'utf8'");
+        $this->pdo->exec("SET CHARACTER SET utf8");
+        $this->pdo->exec("SET CHARACTER_SET_CONNECTION=utf8");
+        $this->pdo->exec("SET SQL_MODE = ''");
+
+    }
+    
+    /**
+     * exec query statement
+     */
+    public function query($sql) {
+        $this->statement = $this->pdo->prepare($sql);
+        $result = false;
+
+        try {
+            if ($this->statement && $this->statement->execute()) {
+                $data = array();
+
+                while ($row = $this->statement->fetch(\PDO::FETCH_ASSOC)) {
+                    $data[] = $row;
+                }
+
+                // create std class
+                $result = new \stdClass();
+                $result->row = (isset($data[0]) ? $data[0] : array());
+                $result->rows = $data;
+                $result->num_rows = $this->statement->rowCount();
+            }
+        } catch (\PDOException $e) {
+            trigger_error('Error: ' . $e->getMessage() . ' Error Code : ' . $e->getCode() . ' <br />' . $sql);
+            exit();
+        }
+
+        if ($result) {
+            return $result;
+        } else {
+            $result = new \stdClass();
+            $result->row = array();
+            $result->rows = array();
+            $result->num_rows = 0;
+            return $result;
+        }
+    }
+
+    /**
+     *  claen data
+     */
+    public function escape($value) {
+        $search = array("\\", "\0", "\n", "\r", "\x1a", "'", '"');
+        $replace = array("\\\\", "\\0", "\\n", "\\r", "\Z", "\'", '\"');
+        return str_replace($search, $replace, $value);
+    }
+
+    /**
+     *  return last id insert
+     */
+    public function getLastId() {
+        return $this->pdo->lastInsertId();
+    }
+
+    public function __destruct() {
+        $this->pdo = null;
+    }
+}
+
+-- System/Database/DatabaseAdapter.php
+<?php
+
+namespace Database;
+
+/**
+ * Class DatabaseAdapter for handel database query
+ */
+class DatabaseAdapter {
+    
+    /**
+     *  Database Connection
+     *
+     * @var
+     */
+    private $dbConnection;
+
+    /**
+     * Database constructor. set connection driver [pdo, mysqli, mysql,...]
+     *
+     * @param $driver
+     * @param $hostname
+     * @param $username
+     * @param $password
+     * @param $database
+     */
+    public function __construct($driver, $hostname, $username, $password, $database, $port) {
+        $class = '\Database\DB\\' . $driver;
+
+        if (class_exists($class)) {
+            $this->dbConnection = new $class($hostname, $username, $password, $database, $port);
+        } else {
+            exit('Error: Could not load database driver ' . $driver . '!');
+        }
+    }
+
+    /**
+     * @param $sql
+     * @return mixed
+     */
+    public function query($sql) {
+        return $this->dbConnection->query($sql);
+    }
+
+    /**
+     * @param $value
+     * @return mixed
+     */
+    public function escape($value) {
+        return $this->dbConnection->escape($value);
+    }
+
+    /**
+     * @return mixed
+     */
+    public function getLastId() {
+        return $this->dbConnection->getLastId();
+    }
+}
+
+-- System/Helper/public.php
+<?php
+function clean($data) {
+    return trim(htmlspecialchars($data, ENT_COMPAT, 'UTF-8'));
+}
+
+function cleanUrl($url) {
+    return str_replace(['%20', ' '], '-', $url);
+}
+
+-- System/Http/Request.php
+<?php
+
+namespace Http;
+
+/**
+ * Class Request an http request
+ */
+class Request
+{
+
+    /**
+     *  Get COOKIE Super Global
+     * @var
+     */
+    public $cookie;
+
+    /**
+     *  Get REQUEST Super Global
+     * @var
+     */
+    public $request;
+
+    /**
+     *  Get FILES Super Global
+     * @var
+     */
+    public $files;
+
+    /**
+     *  Get HEADERS Super Global
+     * @var
+     */
+    public $headers;
+
+    /**
+     * Request constructor.
+     */
+    public function __construct()
+    {
+        $this->request = ($_REQUEST);
+        $this->cookie = $this->clean($_COOKIE);
+        $this->files = $this->clean($_FILES);
+        $this->headers = getallheaders();
+    }
+
+    /**
+     *  Get $_GET parameter
+     *
+     * @param String $key
+     * @return string
+     */
+    public function get(String $key = '')
+    {
+        if ($key != '')
+            return isset($_GET[$key]) ? $this->clean($_GET[$key]) : null;
+
+        return  $this->clean($_GET);
+    }
+
+    /**
+     *  Get $_POST parameter
+     *
+     * @param String $key
+     * @return string
+     */
+    public function post(String $key = '')
+    {
+        if ($key != '')
+            return isset($_POST[$key]) ? $this->clean($_POST[$key]) : null;
+
+        return $this->clean($_POST);
+    }
+
+    /**
+     *  Get POST parameter
+     *
+     * @param String $key
+     * @return string
+     */
+    public function input(String $key = '')
+    {
+        $postdata = file_get_contents("php://input");
+        $request = json_decode($postdata, true);
+
+        if ($key != '') {
+            return isset($request[$key]) ? $this->clean($request[$key]) : null;
+        }
+
+        return ($request);
+    }
+
+    /**
+     *  Get value for server super global var
+     *
+     * @param String $key
+     * @return string
+     */
+    public function server(String $key = '')
+    {
+        return isset($_SERVER[strtoupper($key)]) ? $this->clean($_SERVER[strtoupper($key)]) : $this->clean($_SERVER);
+    }
+
+    /**
+     *  Get Method
+     *
+     * @return string
+     */
+    public function getMethod()
+    {
+        return strtoupper($this->server('REQUEST_METHOD'));
+    }
+
+    /**
+     *  Returns the client IP addresses.
+     *
+     * @return string
+     */
+    public function getClientIp()
+    {
+        return $this->server('REMOTE_ADDR');
+    }
+
+    /**
+     *  Script Name
+     *
+     * @return string
+     */
+    public function getUrl()
+    {
+        return $this->server('REQUEST_URI');
+    }
+
+    /**
+     * Clean Data
+     *
+     * @param $data
+     * @return string
+     */
+    private function clean($data)
+    {
+        if (is_array($data)) {
+            foreach ($data as $key => $value) {
+
+                // Delete key
+                unset($data[$key]);
+
+                // Set new clean key
+                $data[$this->clean($key)] = $this->clean($value);
+            }
+        } else {
+            $data = htmlspecialchars($data, ENT_COMPAT, 'UTF-8');
+        }
+
+        return $data;
+    }
+}
+
+-- System/Http/Response.php
+<?php
+
+namespace Http;
+
+/**
+ * Class Response an Http response
+ */
+class Response
+{
+
+    /**
+     * @var array
+     */
+    protected $headers = [];
+
+    /**
+     * @var array
+     */
+    protected $statusTexts = [
+        // INFORMATIONAL CODES
+        100 => 'Continue',
+        101 => 'Switching Protocols',
+        102 => 'Processing',
+        // SUCCESS CODES
+        200 => 'OK',
+        201 => 'Created',
+        202 => 'Accepted',
+        203 => 'Non-Authoritative Information',
+        204 => 'No Content',
+        205 => 'Reset Content',
+        206 => 'Partial Content',
+        207 => 'Multi-status',
+        208 => 'Already Reported',
+        // REDIRECTION CODES
+        300 => 'Multiple Choices',
+        301 => 'Moved Permanently',
+        302 => 'Found',
+        303 => 'See Other',
+        304 => 'Not Modified',
+        305 => 'Use Proxy',
+        306 => 'Switch Proxy', // Deprecated
+        307 => 'Temporary Redirect',
+        // CLIENT ERROR
+        400 => 'Bad Request',
+        401 => 'Unauthorized',
+        402 => 'Payment Required',
+        403 => 'Forbidden',
+        404 => 'Not Found',
+        405 => 'Method Not Allowed',
+        406 => 'Not Acceptable',
+        407 => 'Proxy Authentication Required',
+        408 => 'Request Time-out',
+        409 => 'Conflict',
+        410 => 'Gone',
+        411 => 'Length Required',
+        412 => 'Precondition Failed',
+        413 => 'Request Entity Too Large',
+        414 => 'Request-URI Too Long',
+        415 => 'Unsupported Media Type',
+        416 => 'Requested range not satisfiable',
+        417 => 'Expectation Failed',
+        418 => 'I\'m a teapot',
+        422 => 'Unprocessable Entity',
+        423 => 'Locked',
+        424 => 'Failed Dependency',
+        425 => 'Unordered Collection',
+        426 => 'Upgrade Required',
+        428 => 'Precondition Required',
+        429 => 'Too Many Requests',
+        431 => 'Request Header Fields Too Large',
+        // SERVER ERROR
+        500 => 'Internal Server Error',
+        501 => 'Not Implemented',
+        502 => 'Bad Gateway',
+        503 => 'Service Unavailable',
+        504 => 'Gateway Time-out',
+        505 => 'HTTP Version not supported',
+        506 => 'Variant Also Negotiates',
+        507 => 'Insufficient Storage',
+        508 => 'Loop Detected',
+        511 => 'Network Authentication Required',
+    ];
+
+    /**
+     * @var
+     */
+    protected $version;
+
+    /**
+     * @var
+     */
+    protected $content;
+
+    /**
+     * Response constructor.
+     */
+    public function __construct()
+    {
+        $this->setVersion('1.1');
+    }
+
+    /**
+     *  Set the Http protocol version
+     *
+     * @param string $version
+     */
+    public function setVersion(string $version)
+    {
+        $this->version = $version;
+    }
+
+    /**
+     *  Get the Http protocol version
+     *
+     * @return string
+     */
+    public function getVersion(): string
+    {
+        return $this->version;
+    }
+
+    /**
+     *  Get the status code text.
+     *
+     * @param int $code
+     * @return string
+     */
+    public function getStatusCodeText(int $code): string
+    {
+        return (string) isset($this->statusTexts[$code]) ? $this->statusTexts[$code] : 'unknown status';
+    }
+
+    /**
+     *  Set the response Headers.
+     *
+     * @param $header
+     */
+    public function setHeader(String $header)
+    {
+        header($header);
+        $this->headers[] = $header;
+    }
+
+    /**
+     *  Get the response Headers.
+     *
+     * @return array
+     */
+    public function getHeader()
+    {
+        return $this->headers;
+    }
+
+    /**
+     *  Set content response.
+     *
+     * @param $content
+     */
+    public function setContent($content)
+    {
+        $this->content = json_encode($content);
+    }
+
+    /**
+     *  Get content response.
+     *
+     * @return mixed
+     */
+    public function getContent()
+    {
+        return $this->content;
+    }
+
+    /**
+     * @param $url
+     */
+    public function redirect($url)
+    {
+        if (empty($url)) {
+            trigger_error('Cannot redirect to an empty URL.');
+            exit;
+        }
+
+        header('Location: ' . str_replace(array('&amp;', "\n", "\r"), array('&', '', ''), $url), true, 302);
+        exit();
+    }
+
+    /**
+     *  check status code is invalid
+     *
+     * @return bool
+     */
+    public function isInvalid(int $statusCode): bool
+    {
+        return $statusCode < 100 || $statusCode >= 600;
+    }
+
+    public function sendStatus($code)
+    {
+        if (!$this->isInvalid($code)) {
+            $this->setHeader(sprintf('HTTP/1.1 ' . $code . ' %s', $this->getStatusCodeText($code)));
+        }
+    }
+
+    /**
+     *  Render Output
+     */
+    public function render()
+    {
+        if ($this->content) {
+            $output = $this->content;
+
+            // Headers
+            if (!headers_sent()) {
+                foreach ($this->headers as $header) {
+                    header($header, true);
+                }
+            }
+
+            echo $output;
+        }
+    }
+}
+
+-- System/MVC/Controller.php
+<?php
+
+namespace MVC;
+
+use Exception;
+
+/**
+ * Class Controller, a port of MVC
+ */
+class Controller
+{
+
+    /**
+     * Request Class.
+     */
+    public $request;
+
+    /**
+     * Response Class.
+     */
+    public $response;
+
+    /**
+     *  Construct
+     */
+    public function __construct()
+    {
+        $this->request = $GLOBALS['request'];
+        $this->response = $GLOBALS['response'];
+    }
+
+    /**
+     * get Model
+     * 
+     * @param string $model
+     * 
+     * @return object
+     */
+    public function model($model)
+    {
+        $file = MODELS . ucfirst($model) . '.php';
+
+        // check exists file
+        if (file_exists($file)) {
+            require_once $file;
+
+            $model = 'Models' . str_replace('/', '', ucwords($model, '/'));
+            // check class exists
+            if (class_exists($model))
+                return new $model;
+            else
+                throw new Exception(sprintf('{ %s } this model class not found', $model));
+        } else {
+            throw new Exception(sprintf('{ %s } this model file not found', $file));
+        }
+    }
+
+    // send response faster
+    public function send($status = 200, $data)
+    {
+        $this->response->setHeader(sprintf('HTTP/1.1 ' . $status . ' %s', $this->response->getStatusCodeText($status)));
+        $this->response->setContent($data);
+    }
+}
+
+-- System/MVC/Model.php
+<?php
+
+namespace MVC;
+
+/**
+ * Class Model, a port of MVC
+ */
+class Model {
+
+    /**
+     * @var
+     */
+    public $db;
+
+    /**
+     *  Construct
+     */
+    public function __construct() {
+        $this->db = new \Database\DatabaseAdapter(
+            DATABASE['Driver'],
+            DATABASE['Host'],
+            DATABASE['User'],
+            DATABASE['Pass'],
+            DATABASE['Name'],
+            DATABASE['Port']    
+        );
+    }
+}
+
+-- System/Router/Route.php
+<?php
+
+namespace Router;
+
+use Exception;
+
+/**
+ * Class Route For Save Route
+ */
+final class Route
+{
+
+    /**
+     *  Http Method.
+     * 
+     * @var string 
+     */
+    private $method;
+
+    /**
+     *  The path for this route.
+     * 
+     *  @var string 
+     */
+    private $pattern;
+
+    /**
+     * The action, controller, callable. this route points to.
+     * 
+     * @var mixed
+     */
+    private $callback;
+
+    /**
+     *  Allows these HTTP methods.
+     *
+     *  @var array
+     */
+    private $list_method = ['GET', 'POST', 'PUT', 'DELETE', 'OPTION'];
+
+    /**
+     *  construct function
+     */
+    public function __construct(String $method, String $pattern, $callback)
+    {
+        $this->method = $this->validateMethod(strtoupper($method));
+        $this->pattern = cleanUrl($pattern);
+        $this->callback = $callback;
+    }
+
+    /**
+     *  check valid method
+     */
+    private function validateMethod(string $method)
+    {
+        if (in_array(strtoupper($method), $this->list_method))
+            return $method;
+
+        throw new Exception('Invalid Method Name');
+    }
+
+    /**
+     *  get method
+     */
+    public function getMethod()
+    {
+        return $this->method;
+    }
+
+    /**
+     *  get pattern
+     */
+    public function getPattern()
+    {
+        return $this->pattern;
+    }
+
+    /**
+     *  get callback
+     */
+    public function getCallback()
+    {
+        return $this->callback;
+    }
+}
+
+-- System/Router/Router.php
+<?php
+
+namespace Router;
+
+use Exception;
+
+/**
+ * Class Router For Handel Router
+ */
+class Router
+{
+
+    /**
+     * route list.
+     * 
+     * @var array
+     */
+    private $router = [];
+
+    /**
+     * match route list.
+     * 
+     * @var array
+     */
+    private $matchRouter = [];
+
+    /**
+     * request url.
+     * 
+     * @var string
+     */
+    private $url;
+
+    /**
+     * request http method.
+     * 
+     * @var string
+     */
+    private $method;
+
+    /**
+     * param list for route pattern
+     * 
+     * @var array
+     */
+    private $params = [];
+
+    /**
+     *  Response Class
+     */
+    private $response;
+
+    /**
+     *  construct
+     */
+    public function __construct(string $url, string $method)
+    {
+        $this->url = rtrim($url, '/');
+        $this->method = $method;
+
+        // get response class of $GLOBALS var
+        $this->response = $GLOBALS['response'];
+    }
+
+    /**
+     *  set get request http method for route
+     */
+    public function get($pattern, $callback)
+    {
+        $this->addRoute("GET", $pattern, $callback);
+    }
+
+    /**
+     *  set post request http method for route
+     */
+    public function post($pattern, $callback)
+    {
+        $this->addRoute('POST', $pattern, $callback);
+    }
+
+    /**
+     *  set put request http method for route
+     */
+    public function put($pattern, $callback)
+    {
+        $this->addRoute('PUT', $pattern, $callback);
+    }
+
+    /**
+     *  set delete request http method for route
+     */
+    public function delete($pattern, $callback)
+    {
+        $this->addRoute('DELETE', $pattern, $callback);
+    }
+
+    /**
+     *  add route object into router var
+     */
+    public function addRoute($method, $pattern, $callback)
+    {
+        array_push($this->router, new Route($method, $pattern, $callback));
+    }
+
+    /**
+     *  filter requests by http method
+     */
+    private function getMatchRoutersByRequestMethod()
+    {
+        foreach ($this->router as $value) {
+            if (strtoupper($this->method) == $value->getMethod())
+                array_push($this->matchRouter, $value);
+        }
+    }
+
+    /**
+     * filter route patterns by url request
+     */
+    private function getMatchRoutersByPattern($pattern)
+    {
+        $this->matchRouter = [];
+        foreach ($pattern as $value) {
+            if ($this->dispatch(cleanUrl($this->url), $value->getPattern()))
+                array_push($this->matchRouter, $value);
+        }
+    }
+
+    /**
+     *  dispatch url and pattern
+     */
+    public function dispatch($uri, $pattern)
+    {
+        $parsUrl = explode('?', $uri);
+        $url = $parsUrl[0];
+
+        preg_match_all('@:([\w]+)@', $pattern, $params, PREG_PATTERN_ORDER);
+
+        $patternAsRegex = preg_replace_callback('@:([\w]+)@', [$this, 'convertPatternToRegex'], $pattern);
+
+        if (substr($pattern, -1) === '/') {
+            $patternAsRegex = $patternAsRegex . '?';
+        }
+        $patternAsRegex = '@^' . $patternAsRegex . '$@';
+
+        // check match request url
+        if (preg_match($patternAsRegex, $url, $paramsValue)) {
+            array_shift($paramsValue);
+            foreach ($params[0] as $key => $value) {
+                $val = substr($value, 1);
+                if ($paramsValue[$val]) {
+                    $this->setParams($val, urlencode($paramsValue[$val]));
+                }
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     *  get router
+     */
+    public function getRouter()
+    {
+        return $this->router;
+    }
+
+    /**
+     * set param
+     */
+    private function setParams($key, $value)
+    {
+        $this->params[$key] = $value;
+    }
+
+    /**
+     * Convert Pattern To Regex
+     */
+    private function convertPatternToRegex($matches)
+    {
+        $key = str_replace(':', '', $matches[0]);
+        return '(?P<' . $key . '>[a-zA-Z0-9_\-\.\!\~\*\\\'\(\)\:\@\&\=\$\+,%]+)';
+    }
+
+    /**
+     *  run application
+     */
+    public function run()
+    {
+        if (!is_array($this->router) || empty($this->router))
+            throw new Exception('NON-Object Route Set');
+
+        $this->getMatchRoutersByRequestMethod();
+        $this->getMatchRoutersByPattern($this->matchRouter);
+
+        if (!$this->matchRouter || empty($this->matchRouter)) {
+            $this->sendNotFound();
+        } else {
+            // call to callback method
+            if (is_callable($this->matchRouter[0]->getCallback()))
+                call_user_func($this->matchRouter[0]->getCallback(), $this->params);
+            else
+                $this->runController($this->matchRouter[0]->getCallback(), $this->params);
+        }
+    }
+
+    /**
+     * run as controller
+     */
+    private function runController($controller, $params)
+    {
+        $parts = explode('@', $controller);
+        $file = CONTROLLERS . ucfirst($parts[0]) . '.php';
+
+        if (file_exists($file)) {
+            require_once($file);
+
+            // controller class
+            $controller = 'Controllers' . ucfirst($parts[0]);
+
+            if (class_exists($controller))
+                $controller = new $controller();
+            else
+                $this->sendNotFound();
+
+            // set function in controller
+            if (isset($parts[1])) {
+                $method = $parts[1];
+
+                if (!method_exists($controller, $method))
+                    $this->sendNotFound();
+            } else {
+                $method = 'index';
+            }
+
+            // call to controller
+            if (is_callable([$controller, $method]))
+                return call_user_func([$controller, $method], $params);
+            else
+                $this->sendNotFound();
+        }
+    }
+
+    private function sendNotFound()
+    {
+        $this->response->sendStatus(404);
+        $this->response->setContent([
+            'error' => 'Sorry This Route Not Found !',
+            'status_code' => 404
+        ]);
+    }
+}
+
+-- System/Startup.php
+<?php
+
+// autoload class
+function autoload($class) {
+    // set file class
+    $file = SYSTEM . str_replace('\\', '/', $class) . '.php';
+
+    if (file_exists($file))
+        require_once $file;
+    else
+        throw new Exception(sprintf('Class { %s } Not Found!', $class));
+}
+
+// set autoload function
+spl_autoload_register('autoload');
+
+// load helper
+require_once SYSTEM . 'Helper/public.php';
+
+Explain fully. Is this has any lackings or any suggestions or anything. Then I want to make it more advance. We will Implement Database migrations system, data validation like zod and so on.
